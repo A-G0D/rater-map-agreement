@@ -36,6 +36,30 @@ for n in ['rater-map']:
     assert res.value.ok
     with page.expect_response("**/api/analyze") as res:page.locator("#disp button").first.click()
     assert res.value.ok
+    assert "1 adjudicated" in val.inner_text()
+    page.fill("#csv","unsubmitted edit")
+    with page.expect_download() as saved:page.click("#saveSession")
+    content=saved.value.path().read_bytes()
+    data=json.loads(content)
+    assert data["csv"]==csv and len(data["decisions"])==1
+    page.reload(wait_until="networkidle")
+    assert "0 adjudicated" in val.inner_text()
+    def restore(payload):
+     page.set_input_files("#restoreSession",{"name":"work.json","mimeType":"application/json","buffer":payload})
+    with page.expect_response("**/api/analyze") as valid:restore(content)
+    assert valid.value.ok
+    page.get_by_text("Restored work.json").wait_for()
+    assert "1 adjudicated" in val.inner_text()
+    data["decisions"]={"unknown_item":"a"}
+    with page.expect_response("**/api/analyze") as bad:restore(json.dumps(data).encode())
+    assert bad.value.status==400
+    page.get_by_text("Error: Unknown item").wait_for()
+    assert page.input_value("#csv")==csv
+    restore(b"{")
+    page.get_by_text("Error: Session file is not valid JSON").wait_for()
+    with page.expect_download() as retry:page.click("#saveSession")
+    assert retry.value.path().read_bytes()==content
+    assert 'last valid review. 1 adjudicated' in val.inner_text()
     exp="#exp"
    else:
     with page.expect_download() as blob:page.click("#exj")

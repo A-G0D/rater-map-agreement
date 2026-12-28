@@ -62,3 +62,7 @@ This project was written with AI assistance (Claude) and should be reviewed befo
 15 unit tests passed. Headless Chromium verified CSV import, dispute adjudication and decision CSV export. Seed 7, 120 items and five raters, mean pairwise kappa 0.34, 85 disputed. Observed 0.39 ms server compute.
 
 Timings are single local observations, not guarantees. These generated datasets (CC0-1.0) illustrate behavior, not real-world performance. This is a local demonstration, not a multi-user deployment. Code generated with Claude and reviewed and tested with Codex. Run Python unittest from this directory. For an optional UI smoke test use python3 smoke.py in an environment with Playwright for Python and its Chromium installed.
+
+## Resume an adjudication
+
+Save session downloads a private JSON snapshot of the last successfully analyzed CSV and current decisions, including any supplied gold column. Text edits only enter a snapshot after successful analysis. Restore session validates the version, input and decision IDs before replacing the current review. Failed imports leave the last successful dataset and decisions intact. A valid restore replaces the current work, so save before switching. No automatic browser or server storage. Limit 1 MB per snapshot. Keep exported data private. The offline browser smoke test covers restoration across reload, stale edits, malformed JSON and unknown item IDs.

@@ -296,7 +296,9 @@ table{border-collapse:collapse;font:12px ui-monospace,Menlo,monospace}td,th{padd
 <h1>RaterMap<small>Categorical rater disagreement, adjudication and agreement shift. Runs on this machine only.</small></h1></header>
 <main><section class="card"><div class="bar"><label>Seed <input id="seed" type="number" min="0" max="1000000000" value="7"></label>
 <button id="demoRun" class="p">Run seeded demo</button><label class="file">Import CSV<input id="file" type="file" accept=".csv,text/csv"></label>
-<button id="go">Analyze pasted CSV</button><button id="exp">Export decisions</button></div>
+<button id="go">Analyze pasted CSV</button><button id="exp">Export decisions</button>
+<button id="saveSession">Save session</button><label class="file">Restore session<input id="restoreSession" type="file" accept=".json,application/json"></label>
+<small>Session JSON contains the last analyzed CSV and decisions. Keep it private. Unsaved text edits are excluded.</small></div>
 <p class="mut" style="margin:8px 0">Columns: item_id, one column per rater, optional <b>gold</b> (reference only, never counted as a rater). Blank, NA or ? means missing.</p>
 <textarea id="csv" spellcheck="false" aria-label="CSV data"></textarea></section>
 <div id="resultSummary" role="status" aria-live="polite">Loading demo…</div>
@@ -334,19 +336,44 @@ kv(g,"Your decisions vs gold",f(a.gold.decision_accuracy));sh.append(g)}
 const d=$("disp");d.replaceChildren();
 a.disputes.forEach(x=>{const r=el("div","d");r.append(el("b",0,x.id));const b=el("div","eb"),i=el("i");i.style.width=Math.min(100,x.entropy/Math.log2(Math.max(2,a.classes.length))*100)+"%";b.append(i);r.append(b);
 const v=el("div","v");v.append(el("span","mut",`H=${f(x.entropy)} n=${x.n}`));
-Object.entries(x.votes).forEach(([l,c])=>{const bt=el("button",x.decision===l?"on":"",`${l} ×${c}`);bt.onclick=()=>{if(decisions[x.id]===l)delete decisions[x.id];else decisions[x.id]=l;run("Adjudication")};v.append(bt)});
+Object.entries(x.votes).forEach(([l,c])=>{const bt=el("button",x.decision===l?"on":"",`${l} ×${c}`);bt.onclick=()=>decide(x.id,l);v.append(bt)});
 r.append(v);d.append(r)});
 if(!a.disputes.length)d.append(el("p","mut","No disagreements found."));
 if(a.n_disputes>a.disputes.length)d.append(el("p","mut",`Showing top ${a.disputes.length} of ${a.n_disputes}.`))}
-async function run(tag){try{render(await api("/api/analyze",{csv:$("csv").value,decisions}),tag)}catch(e){fail(e)}}
-$("demoRun").onclick=async()=>{try{const sd=parseInt($("seed").value,10);if(!(sd>=0&&sd<=1e9))throw new Error("Seed must be 0..1000000000");
-const a=await api("/api/demo?seed="+sd);$("csv").value=a.csv;decisions={};render(a,"Seeded demo "+a.seed)}catch(e){fail(e)}};
-$("go").onclick=()=>{decisions={};run("Pasted CSV")};
-$("file").onchange=e=>{const fl=e.target.files[0];if(!fl)return;if(fl.size>MAXB)return fail(new Error("File over 1 MB"));
-const r=new FileReader();r.onload=()=>{$("csv").value=r.result;decisions={};run("Imported "+fl.name.slice(0,40))};r.readAsText(fl)};
-$("exp").onclick=async()=>{try{if(!Object.keys(decisions).length)throw new Error("No decisions to export yet");
-const j=await api("/api/export",{csv:$("csv").value,decisions});const u=URL.createObjectURL(new Blob([j.csv],{type:"text/csv"}));
-const a=el("a");a.href=u;a.download="decisions.csv";a.click();URL.revokeObjectURL(u)}catch(e){fail(e)}};
+async function run(tag,csv=$("csv").value,dec,setText){return lock(()=>step(tag,csv,dec||decisions,setText))}
+let analyzedCsv="",q=Promise.resolve();
+const lock=fn=>q=q.then(async()=>{
+ const controls=[...document.querySelectorAll('button,input,textarea')];
+ controls.forEach(c=>c.disabled=true);
+ try{return await fn()}catch(e){fail(e)}finally{controls.forEach(c=>c.disabled=false)}
+});
+async function step(tag,csv,dec,setText){try{const a=await api("/api/analyze",{csv,decisions:dec});decisions=dec;analyzedCsv=csv;if(setText)$("csv").value=csv;render(a,tag);return true}catch(e){fail(e);return false}}
+function decide(id,label){return lock(()=>{if(!analyzedCsv)return false;const d=Object.assign(Object.create(null),decisions);if(d[id]===label)delete d[id];else d[id]=label;return step("Adjudication",analyzedCsv,d,false)})}
+function save(name,blob){const u=URL.createObjectURL(blob),a=el("a");a.href=u;a.download=name;a.hidden=true;document.body.append(a);a.click();a.remove();
+const status=$("resultSummary");
+if(status.className==="err"){
+ status.className="";
+ status.textContent="Downloaded "+name+" from the last valid review. "+Object.keys(decisions).length+" adjudicated.";
+}
+setTimeout(()=>URL.revokeObjectURL(u),1000)}
+$("demoRun").onclick=()=>lock(async()=>{try{const sd=parseInt($("seed").value,10);if(!(sd>=0&&sd<=1e9))throw new Error("Seed must be 0..1000000000");
+const a=await api("/api/demo?seed="+sd);decisions={};analyzedCsv=a.csv;$("csv").value=a.csv;render(a,"Seeded demo "+a.seed)}catch(e){fail(e)}});
+$("go").onclick=()=>{run("Pasted CSV",$("csv").value,{},false)};
+$("file").onchange=e=>{const inp=e.target,fl=inp.files[0];inp.value="";if(!fl)return;if(fl.size>MAXB)return fail(new Error("File over 1 MB"));
+lock(async()=>{try{const t=await fl.text();await step("Imported "+fl.name.slice(0,40),t,{},true)}catch(x){fail(x)}})};
+$("exp").onclick=async()=>{try{const csv=analyzedCsv,d={...decisions};if(!Object.keys(d).length)throw new Error("No decisions to export yet");
+const j=await api("/api/export",{csv,decisions:d});save("decisions.csv",new Blob([j.csv],{type:"text/csv"}))}catch(e){fail(e)}};
+$("saveSession").onclick=()=>{try{if(!analyzedCsv)throw new Error("Nothing to save yet");
+const file=new Blob([JSON.stringify({format:"rater-map/1",csv:analyzedCsv,decisions})],{type:"application/json"});
+if(file.size>MAXB)throw new Error("Session exceeds 1 MB. Export decisions instead.");
+save("rater-map-session.json",file)}catch(e){fail(e)}};
+$("restoreSession").onchange=e=>{const inp=e.target,fl=inp.files[0];inp.value="";if(!fl)return;if(fl.size>MAXB)return fail(new Error("File over 1 MB"));
+lock(async()=>{try{let j;try{j=JSON.parse(await fl.text())}catch(_){throw new Error("Session file is not valid JSON")}
+if(!j||typeof j!=="object"||j.format!=="rater-map/1")throw new Error("Unsupported session format");
+if(typeof j.csv!=="string"||j.csv.length>MAXB)throw new Error("Session has invalid csv");
+if(!j.decisions||typeof j.decisions!=="object"||Array.isArray(j.decisions))throw new Error("Session has invalid decisions");
+const d=Object.create(null);for(const[k,v]of Object.entries(j.decisions)){if(typeof v!=="string")throw new Error("Session has invalid decisions");d[k]=v}
+await step("Restored "+fl.name.slice(0,40),j.csv,d,true)}catch(x){fail(x)}})};
 $("demoRun").click();
 </script></body></html>"""
 
